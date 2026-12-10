@@ -20,6 +20,10 @@ Parameters:
   DbInstanceClass:
     Type: String
     Default: db.t4g.micro
+  CertificateArn:
+    Type: String
+    Default: arn:aws:acm:us-east-2:163100771234:certificate/eca4cf79-fcb8-40c2-930a-190994bd1cef
+    Description: ACM certificate in this region for future4000.com and www.future4000.com.
 
 Resources:
   # ---------------- Secrets ----------------
@@ -80,7 +84,7 @@ Resources:
     Properties:
       DBInstanceIdentifier: future4000-db
       Engine: postgres
-      EngineVersion: '18'
+      EngineVersion: '18.6'
       DBInstanceClass: !Ref DbInstanceClass
       AllocatedStorage: '20'
       StorageType: gp3
@@ -256,17 +260,34 @@ Resources:
       TargetType: ip
       HealthCheckPath: /healthz
       TargetGroupAttributes: [{ Key: deregistration_delay.timeout_seconds, Value: '30' }]
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Port: 443
+      Protocol: HTTPS
+      Certificates: [{ CertificateArn: !Ref CertificateArn }]
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref TargetGroup }]
   Listener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
       LoadBalancerArn: !Ref Alb
       Port: 80
       Protocol: HTTP
-      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref TargetGroup }]
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            Host: '#{host}'
+            Path: '/#{path}'
+            Query: '#{query}'
+            StatusCode: HTTP_301
 
   Service:
     Type: AWS::ECS::Service
-    DependsOn: Listener
+    DependsOn: [Listener, HttpsListener]
     Properties:
       ServiceName: future4000-web
       Cluster: !Ref Cluster
@@ -316,9 +337,28 @@ Resources:
               SecurityGroups: [!Ref AppSG]
         Input: '{"containerOverrides":[{"name":"app","command":["node","scripts/daily-scan.js"]}]}'
 
+  ApexRedirect:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 1
+      Conditions:
+        - Field: host-header
+          HostHeaderConfig:
+            Values: [future4000.com]
+      Actions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            Host: www.future4000.com
+            Path: '/#{path}'
+            Query: '#{query}'
+            StatusCode: HTTP_301
+
 Outputs:
   AppUrl:
-    Value: !Sub 'http://${Alb.DNSName}'
+    Value: https://www.future4000.com
   BuildProject:
     Value: !Ref Build
   DocsBucketName:

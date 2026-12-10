@@ -61,7 +61,7 @@ router.post('/auth/signup', loginRateLimit, wrap(async (req, res) => {
     [org.id, email, full_name, credentials || null, hashPassword(password)]
   )).rows[0];
   req.user = user;
-  setSession(res, user);
+  setSession(req, res, user);
   await audit(req, 'account.created', 'organization', org.id, { organization });
   res.status(201).json({ user });
 }));
@@ -75,14 +75,14 @@ router.post('/auth/login', loginRateLimit, wrap(async (req, res) => {
   }
   await q('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
   req.user = user;
-  setSession(res, user);
+  setSession(req, res, user);
   await audit(req, 'auth.login', 'user', user.id);
   res.json({ user: { id: user.id, org_id: user.org_id, email: user.email, full_name: user.full_name, role: user.role } });
 }));
 
 router.post('/auth/logout', wrap(async (req, res) => {
   if (req.user) await audit(req, 'auth.logout', 'user', req.user.id);
-  clearSession(res);
+  clearSession(req, res);
   res.json({ ok: true });
 }));
 

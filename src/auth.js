@@ -51,14 +51,18 @@ function readCookie(req, name) {
   return match ? decodeURIComponent(match.slice(name.length + 1)) : null;
 }
 
-export function setSession(res, user) {
-  const token = sign({ uid: user.id, org: user.org_id, role: user.role, exp: Date.now() + SESSION_HOURS * 3600e3 });
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_HOURS * 3600}${secure}`);
+function cookieFlags(req) {
+  // Secure cookies are discarded by browsers on plain HTTP. The load balancer sets X-Forwarded-Proto, and trust proxy makes req.secure follow it.
+  return `HttpOnly; SameSite=Lax; Path=/${req.secure ? '; Secure' : ''}`;
 }
 
-export function clearSession(res) {
-  res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+export function setSession(req, res, user) {
+  const token = sign({ uid: user.id, org: user.org_id, role: user.role, exp: Date.now() + SESSION_HOURS * 3600e3 });
+  res.setHeader('Set-Cookie', `${COOKIE}=${encodeURIComponent(token)}; ${cookieFlags(req)}; Max-Age=${SESSION_HOURS * 3600}`);
+}
+
+export function clearSession(req, res) {
+  res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieFlags(req)}; Max-Age=0`);
 }
 
 // Loads the user (if logged in) on every request.
