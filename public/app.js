@@ -59,8 +59,12 @@ function startApp() {
   $$('.admin-strict').forEach((el) => el.classList.toggle('hidden', !isAdmin()));
   $$('.editor-only').forEach((el) => el.classList.toggle('hidden', !isEditor()));
   if (!isAdmin()) $('[data-view="billing"]').classList.add('hidden');
-  loadDashboard(); loadPolicies().then(loadLearn); loadTemplates(); loadAgents(); loadIntegrations(); loadHomeCare().catch((e) => show($('#hc-msg'), e.message, 'bad'));
-  if (isEditor()) { loadTeam(); loadAudit(); loadActivity(); loadGovernance(); initPayments(); loadPayments().catch((e) => show($('#pt-msg'), e.message, 'bad')); }
+  loadDashboard().catch((e) => { $('#reg-list').innerHTML = `<p class="muted">${esc(e.message)}</p>`; });
+  loadPolicies().catch((e) => showPolicyError(e));
+  loadLearn().catch((e) => { const el = $('#learn-msg'); if (el) show(el, e.message, 'bad'); });
+  loadTemplates(); loadAgents(); loadIntegrations(); loadHomeCare().catch((e) => show($('#hc-msg'), e.message, 'bad'));
+  loadGovernance().catch((e) => show($('#gov-msg'), e.message, 'bad'));
+  if (isEditor()) { loadTeam(); loadAudit(); loadActivity(); initPayments(); loadPayments().catch((e) => show($('#pt-msg'), e.message, 'bad')); }
   if (isAdmin()) loadBilling();
   if (new URLSearchParams(location.search).get('billing') === 'done') {
     $('[data-view="billing"]').click();
@@ -71,42 +75,44 @@ function startApp() {
 $$('.tab').forEach((t) => t.addEventListener('click', () => {
   $$('.tab').forEach((x) => x.classList.toggle('active', x === t));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === t.dataset.view));
+  if (t.dataset.view === 'policies') loadPolicies().catch((e) => showPolicyError(e));
   if (t.dataset.view === 'audit') loadAudit();
 }));
 
 // ---------- Dashboard & setup ----------
 let REGS = [];
 async function loadDashboard() {
-  if (!ORG.setup_complete) {
-    if (!isAdmin()) { $('#dashboard').innerHTML = '<p class="lead">Your administrator has not finished organization setup yet.</p>'; return; }
+  $('#setup-waiting').classList.add('hidden');
+  if (!ORG.setup_complete && isAdmin()) {
     const opt = await api('/api/setup/options');
     $('#org-type').innerHTML = opt.orgTypes.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join('');
     $('#org-state').innerHTML = opt.states.map((s) => `<option${s === 'GA' ? ' selected' : ''}>${s}</option>`).join('');
     $('#org-services').innerHTML = opt.services.map((s) => `<label class="check"><input type="checkbox" value="${s}"> ${esc(label(s))}</label>`).join('');
     $('#setup').classList.remove('hidden');
-    return;
+  } else {
+    $('#setup').classList.add('hidden');
   }
   const c = await api('/api/compliance');
-  REGS = c.regulations;
+  REGS = c.regulations || [];
   $('#compliance').classList.remove('hidden');
   $('#score-num').textContent = c.score;
   $('#donut-num').textContent = `${c.score}%`;
   const circ = 2 * Math.PI * 48; $('#donut-fg').style.strokeDasharray = `${(c.score / 100) * circ} ${circ}`;
-  $('#welcome-sub').textContent = `${ORG.name} · ${label(ORG.org_type)} · ${ORG.state}${ORG.accreditor ? ` · ${ORG.accreditor}` : ''}`;
+  $('#welcome-sub').textContent = [ORG.name, ORG.org_type ? label(ORG.org_type) : '', ORG.state || '', ORG.accreditor || ''].filter(Boolean).join(' · ');
   $('#level-bars').innerHTML = ['federal', 'state', 'accreditation'].map((lv) => {
-    const rs = c.regulations.filter((r) => r.level === lv); if (!rs.length) return '';
+    const rs = REGS.filter((r) => r.level === lv); if (!rs.length) return '';
     const pct = Math.round((rs.filter((r) => r.approved_policies).length / rs.length) * 100);
     return `<div class="bar-row"><span>${esc(label(lv))}</span><div class="bar"><i style="width:${pct}%"></i></div><b>${pct}%</b></div>`;
   }).join('');
   $('#stat-regs').textContent = c.total;
-  $('#reg-list').innerHTML = c.regulations.map((r) => `
+  $('#reg-list').innerHTML = REGS.length ? REGS.map((r) => `
     <div class="reg ${r.approved_policies ? 'ok' : ''}">
       <div><span class="tag lvl-${r.level}">${esc(r.level)}</span> <b>${esc(r.title)}</b> <span class="muted small">${esc(r.authority)}</span></div>
       <p class="small">${esc(r.summary)}</p>
-      <p class="small muted">Policies needed: ${r.required_policies.map(esc).join(', ')}</p>
+      <p class="small muted">Policies needed: ${(r.required_policies || []).map(esc).join(', ')}</p>
       <span class="small ${r.approved_policies ? 'good' : 'warn'}">${r.approved_policies ? `${r.approved_policies} approved polic${r.approved_policies > 1 ? 'ies' : 'y'}` : 'No approved policy yet'}</span>
-    </div>`).join('');
-  loadScan();
+    </div>`).join('') : '<p class="muted">No requirements are mapped for this organization yet.</p>';
+  loadScan().catch((e) => { $('#scan-updates').innerHTML = `<p class="muted small">${esc(e.message)}</p>`; });
   $('#new-policy-regs').innerHTML = REGS.map((r) => `<label class="check"><input type="checkbox" value="${r.id}"> ${esc(r.code)}</label>`).join('');
 }
 $('#setup-form').addEventListener('submit', async (e) => {
@@ -143,22 +149,33 @@ $('#scan-run').addEventListener('click', async (e) => {
 
 // ---------- Policies ----------
 let POLICIES = [];
+function showPolicyError(e) {
+  const list = $('#policy-list');
+  if (list) list.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+}
 async function loadPolicies() {
-  POLICIES = await api('/api/policies');
-  $('#stat-policies').textContent = POLICIES.length;
-  $('#stat-review').textContent = POLICIES.filter((p) => p.status === 'in_review').length;
-  const counts = { draft: 0, in_review: 0, approved: 0, retired: 0 };
-  POLICIES.forEach((p) => counts[p.status]++);
-  const max = Math.max(1, ...Object.values(counts));
-  $('#pipeline').innerHTML = Object.entries(counts).map(([k, v]) => `<div class="bar-row"><span>${esc(label(k))}</span><div class="bar st-bar-${k}"><i style="width:${(v / max) * 100}%"></i></div><b>${v}</b></div>`).join('');
-  $('#policy-list').innerHTML = POLICIES.length ? POLICIES.map((p) => `
+  const rows = await api('/api/policies');
+  POLICIES = Array.isArray(rows) ? rows : [];
+  const list = $('#policy-list');
+  if (list) {
+    list.innerHTML = POLICIES.length ? POLICIES.map((p) => `
     <button class="policy-item" data-id="${p.id}">
       <b>${esc(p.title)}</b>
       <span class="small muted">${esc(p.policy_number || '')} · v${p.current_version} · ${esc(p.domain || 'General')}</span>
       <span class="tag st-${p.status}">${esc(label(p.status))}</span>
       ${p.status === 'approved' ? `<span class="small muted">${p.acknowledgments}/${p.staff_count} staff signed</span>` : ''}
     </button>`).join('') : '<p class="muted">No policies yet.</p>';
-  $$('#policy-list .policy-item').forEach((b) => b.addEventListener('click', () => openPolicy(b.dataset.id)));
+    $$('#policy-list .policy-item').forEach((b) => b.addEventListener('click', () => openPolicy(b.dataset.id)));
+  }
+  const counts = { draft: 0, in_review: 0, approved: 0, retired: 0 };
+  POLICIES.forEach((p) => counts[p.status]++);
+  const max = Math.max(1, ...Object.values(counts));
+  const statPolicies = $('#stat-policies');
+  const statReview = $('#stat-review');
+  const pipeline = $('#pipeline');
+  if (statPolicies) statPolicies.textContent = POLICIES.length;
+  if (statReview) statReview.textContent = POLICIES.filter((p) => p.status === 'in_review').length;
+  if (pipeline) pipeline.innerHTML = Object.entries(counts).map(([k, v]) => `<div class="bar-row"><span>${esc(label(k))}</span><div class="bar st-bar-${k}"><i style="width:${(v / max) * 100}%"></i></div><b>${v}</b></div>`).join('');
 }
 
 $('#new-policy-btn').addEventListener('click', () => $('#new-policy').classList.toggle('hidden'));
@@ -283,15 +300,18 @@ async function loadTemplates() {
 async function loadLearn() {
   const courses = await api('/api/learn/courses');
   const tot = courses.reduce((a, c) => a + c.staff, 0), done = courses.reduce((a, c) => a + c.completions, 0);
-  $('#stat-training').textContent = tot ? `${Math.round((done / tot) * 100)}%` : '0%';
+  const training = $('#stat-training');
+  if (training) training.textContent = tot ? `${Math.round((done / tot) * 100)}%` : '0%';
   const approved = POLICIES.filter((p) => p.status === 'approved');
-  $('#course-policy').innerHTML = approved.length ? approved.map((p) => `<option value="${p.id}">${esc(p.title)} (v${p.current_version})</option>`).join('') : '<option value="">Approve a policy first</option>';
-  $('#course-list').innerHTML = courses.length ? courses.map((c) => `
+  const coursePolicy = $('#course-policy');
+  if (coursePolicy) coursePolicy.innerHTML = approved.length ? approved.map((p) => `<option value="${p.id}">${esc(p.title)} (v${p.current_version})</option>`).join('') : '<option value="">Approve a policy first</option>';
+  const courseList = $('#course-list');
+  if (courseList) courseList.innerHTML = courses.length ? courses.map((c) => `
     <button class="policy-item" data-id="${c.id}"><b>${esc(c.title)}</b>
       <span class="small muted">${c.question_count ? `${c.question_count}-question quiz` : 'Read and attest'} · due ${esc(String(c.due_date).slice(0, 10))}</span>
       <span class="tag ${c.certificate_id ? 'st-approved' : 'st-in_review'}">${c.certificate_id ? `Completed ${c.cert_score}%` : c.best_score != null ? `Best ${c.best_score}%, retake` : 'Not started'}</span>
       ${isEditor() ? `<span class="small muted">${c.completions}/${c.staff} staff completed</span>` : ''}</button>`).join('') : '<p class="muted">No courses yet.</p>';
-  $$('#course-list .policy-item').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.id)));
+  if (courseList) $$('#course-list .policy-item').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.id)));
   if (isEditor()) {
     const rep = await api('/api/learn/report');
     $('#learn-report').innerHTML = rep.map((r) => `<tr><td>${esc(r.full_name)}</td><td>${esc(label(r.role))}</td><td>${esc(r.title)}</td>
@@ -651,14 +671,15 @@ $('#portal-btn').addEventListener('click', async () => {
 // ---------- AI Governance ----------
 let GOV = null;
 async function loadGovernance() {
-  if (!isEditor()) return;
   GOV = await api('/api/governance/overview');
   $('#gov-ready').textContent = `${GOV.readiness}%`;
   $('#gov-systems').textContent = GOV.systems.filter((x) => x.status !== 'retired').length;
   $('#gov-open').textContent = GOV.incidents.filter((x) => x.status === 'open').length;
   $('#gov-overrides').textContent = GOV.overrides.length;
   $('#gov-decisions').textContent = GOV.decisions.length;
-  $('#gov-pause-box').innerHTML = GOV.paused
+  $('#gov-pause-box').innerHTML = !isEditor()
+    ? (GOV.paused ? `<span class="tag st-retired">AI PAUSED</span>` : '')
+    : GOV.paused
     ? `<span class="tag st-retired">AI PAUSED</span> <button class="primary" id="gov-resume">Resume AI</button>`
     : `<button class="danger" id="gov-pause">Pause all AI now</button>`;
   if (GOV.paused) show($('#gov-msg'), GOV.paused_reason, 'bad'); else $('#gov-msg').classList.add('hidden');
@@ -677,7 +698,7 @@ async function loadGovernance() {
   $('#gov-sys-select').innerHTML = '<option value="">Which system?</option>' + GOV.systems.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
   $('#gov-incidents').innerHTML = GOV.incidents.map((i) => `<div class="act"><i class="sev-${i.severity}"></i><div><b>${esc(label(i.kind))} · ${esc(i.severity)} · ${esc(i.status)}</b>
     <small>${esc(i.description)}</small><small>${esc(i.system_name || '')} · ${esc(i.reporter || '')} · ${when(i.created_at)}</small>
-    ${i.status === 'open' ? `<a href="#" data-close="${i.id}" class="small">Close</a>` : ''}</div></div>`).join('') || '<p class="muted small">No reports yet.</p>';
+    ${isEditor() && i.status === 'open' ? `<a href="#" data-close="${i.id}" class="small">Close</a>` : ''}</div></div>`).join('') || '<p class="muted small">No reports yet.</p>';
   $$('[data-close]').forEach((a) => a.addEventListener('click', async (e) => { e.preventDefault(); await api(`/api/governance/incidents/${a.dataset.close}/close`, { method: 'POST', body: {} }); loadGovernance(); }));
   $('#gov-decisions-list').innerHTML = GOV.decisions.slice(0, 15).map((d) => `<div class="act"><i></i><div><b>${esc(label(d.action.replace(/\./g, ' ')))}</b>
     <small>${esc(d.user_name || 'system')} · ${when(d.created_at)}${d.detail?.model ? ` · ${esc(d.detail.model)}` : ''}</small></div></div>`).join('') || '<p class="muted small">No AI decisions yet.</p>';
@@ -686,7 +707,7 @@ async function loadGovernance() {
     const head = g.area !== area ? `<h3 class="gov-area">${esc((area = g.area))}</h3>` : '';
     const ok = String(GOV.answers[g.key] || '').trim().length >= 10;
     return `${head}<div class="gq"><label><span class="gq-n ${ok ? 'ok' : ''}">${g.n}</span> ${esc(g.question)}</label>
-      <textarea rows="2" data-key="${g.key}" placeholder="Your organization's answer">${esc(GOV.answers[g.key] || '')}</textarea></div>`;
+      <textarea rows="2" data-key="${g.key}" placeholder="Your organization's answer" ${isEditor() ? '' : 'readonly'}>${esc(GOV.answers[g.key] || '')}</textarea></div>`;
   }).join('');
 }
 $('#gov-add-btn').addEventListener('click', () => $('#gov-add').classList.toggle('hidden'));

@@ -57,6 +57,7 @@
     <main>
       <!-- Dashboard / setup -->
       <section id="dashboard" class="view active">
+        <p id="setup-waiting" class="lead hidden">Your administrator has not finished organization setup yet.</p>
         <div id="setup" class="panel hidden">
           <h1>Set up your organization</h1>
           <p class="lead">FUTURE4000 maps the federal and accreditation requirements that apply to you.</p>
@@ -298,7 +299,7 @@
           <div class="kpi k4"><span class="ki">↺</span><div><b id="gov-overrides">0</b><small>AI drafts sent back by clinicians</small></div></div>
           <div class="kpi k5"><span class="ki">✎</span><div><b id="gov-decisions">0</b><small>Logged AI decisions</small></div></div>
         </div>
-        <div class="panel"><div class="row-between"><h2>AI inventory</h2><button class="secondary" id="gov-add-btn">Add AI system</button></div>
+        <div class="panel"><div class="row-between"><h2>AI inventory</h2><button class="secondary editor-only" id="gov-add-btn">Add AI system</button></div>
           <form id="gov-add" class="setup-grid hidden">
             <label>Name <input name="name" required placeholder="EHR sepsis alert, ambient scribe, chatbot..." /></label>
             <label>Vendor <input name="vendor" /></label>
@@ -322,7 +323,7 @@
             <div id="gov-incidents" class="activity"></div></div>
           <div class="panel"><h2>Decision log</h2><div id="gov-decisions-list" class="activity"></div></div>
         </div>
-        <div class="panel"><div class="row-between"><h2>25 governance decisions</h2><button class="primary" id="gov-save">Save answers</button></div>
+        <div class="panel"><div class="row-between"><h2>25 governance decisions</h2><button class="primary editor-only" id="gov-save">Save answers</button></div>
           <p class="muted small">Answer each question in your own words. An answer of at least 10 characters counts toward readiness.</p>
           <div id="gov-questions"></div></div>
       </section>
