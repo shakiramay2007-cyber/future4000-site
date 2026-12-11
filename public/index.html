@@ -103,7 +103,11 @@
           <h2>New policy</h2>
           <label>Title <input name="title" required placeholder="Hand Hygiene" /></label>
           <label>Domain <input name="domain" placeholder="Infection Control" /></label>
-          <label>Instructions or full text <textarea name="body" rows="6" placeholder="For AI: describe special requirements. For manual: paste the full policy."></textarea></label>
+          <label for="policy-instructions">Instructions or full text</label>
+          <div class="wysiwyg" id="new-policy-editor">
+            <div class="wysiwyg-bar"></div>
+            <div id="policy-instructions" class="wysiwyg-area" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="For AI: describe special requirements. For manual: paste the full policy."></div>
+          </div>
           <label>Linked requirements</label>
           <div id="new-policy-regs" class="checks"></div>
           <div class="btn-row">

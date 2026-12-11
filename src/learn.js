@@ -5,6 +5,7 @@ import { q } from './db.js';
 import { requireUser, requireRole, audit } from './auth.js';
 import { complete, aiConfigured } from './ai.js';
 import { aiPaused } from './governance.js';
+import { htmlToText } from './html.js';
 
 export const LEARN_SCHEMA = `
 CREATE TABLE IF NOT EXISTS courses (
@@ -60,10 +61,10 @@ function parseCourse(text) {
 }
 
 // Without AI: a reading-and-attestation course (no quiz) so training can still be assigned.
-function attestationCourse(body) {
-  const headings = body.split('\n').map((l) => l.trim()).filter((l) => /^\d+(\.\d+)?\.?\s+[A-Z]/.test(l)).slice(0, 8);
+function attestationCourse(words, reading) {
+  const headings = words.split('\n').map((l) => l.trim()).filter((l) => /^\d+(\.\d+)?\.?\s+[A-Z]/.test(l)).slice(0, 8);
   return { objectives: ['Read and understand the approved policy.', 'Know where to find it and who to ask with questions.'],
-    key_points: headings.length ? headings : ['Read the full policy text below.'], scenario: null, questions: [], reading: body };
+    key_points: headings.length ? headings : ['Read the full policy text below.'], scenario: null, questions: [], reading };
 }
 
 export const learnRouter = express.Router();
@@ -77,14 +78,15 @@ learnRouter.post('/courses', requireRole('admin', 'compliance_officer'), wrap(as
   const p = (await q(`SELECT * FROM policies WHERE id=$1 AND org_id=$2 AND status='approved'`, [req.body?.policy_id, req.user.org_id])).rows[0];
   if (!p) throw bad('Choose an approved policy.', 404);
   const body = (await q('SELECT body FROM policy_versions WHERE policy_id=$1 AND version=$2', [p.id, p.current_version])).rows[0].body;
+  const words = htmlToText(body);
   let content, source = 'ai', model = null;
   const paused = await aiPaused(req.user.org_id);
   if (aiConfigured() && !paused) {
-    const r = await complete('standard', COURSE_PROMPT, `Policy title: ${p.title}\n\n${body}`);
+    const r = await complete('standard', COURSE_PROMPT, `Policy title: ${p.title}\n\n${words}`);
     content = { ...parseCourse(r.text), reading: body };
     model = r.model;
   } else {
-    content = attestationCourse(body);
+    content = attestationCourse(words, body);
     source = 'attestation';
   }
   const c = (await q(

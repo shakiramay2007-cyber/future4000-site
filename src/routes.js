@@ -7,6 +7,7 @@ import { ORG_TYPES, SERVICES, STATES } from './regulations.js';
 import { runAgent } from './agents.js';
 import { archiveDocument, storageProvider } from './cloud.js';
 import { scrubPHI } from './phi.js';
+import { htmlToText, preparePolicyBody } from './html.js';
 import { PLANS } from './plans.js';
 import { runDailyScan, SCAN_SCHEMA } from './scan.js';
 import { PACKS, skeleton } from './templates.js';
@@ -183,12 +184,18 @@ router.get('/policies/:id', requireUser, wrap(async (req, res) => {
   res.json({ ...p, versions, reviews, regulations, acknowledged });
 }));
 
+function rejectPhi(body) {
+  const scrub = scrubPHI(htmlToText(body));
+  if (scrub.redactions) throw bad(`Policy text appears to contain patient identifiers (${scrub.findings.join(', ')}). Remove them before saving.`);
+}
+
 async function addVersion(policyId, body, source, aiModel, userId) {
+  const stored = source === 'manual' ? preparePolicyBody(body) : body;
   const { rows } = await q(
     `UPDATE policies SET current_version = current_version + 1, status = 'draft', updated_at = now() WHERE id = $1 RETURNING current_version`, [policyId]);
   const version = rows[0].current_version;
   await q('INSERT INTO policy_versions (policy_id, version, body, source, ai_model, created_by) VALUES ($1,$2,$3,$4,$5,$6)',
-    [policyId, version, body, source, aiModel, userId]);
+    [policyId, version, stored, source, aiModel, userId]);
   return version;
 }
 
@@ -201,12 +208,12 @@ router.post('/policies', requireRole(...EDITORS), wrap(async (req, res) => {
     const paused = await aiPaused(req.user.org_id);
     if (paused) throw bad(paused, 423);
     const orgContext = `${org.name}; type ${org.org_type || 'not set'}; state ${org.state || 'not set'}; services ${(org.services || []).join(', ') || 'not set'}; beds ${org.beds || 'n/a'}; accreditor ${org.accreditor || 'not set'}.`;
-    const r = await runAgent('policy-writer', `${title}${body ? `\n\nAdditional instructions: ${body}` : ''}`, { orgContext });
+    const instructions = htmlToText(body || '');
+    const r = await runAgent('policy-writer', `${title}${instructions ? `\n\nAdditional instructions: ${instructions}` : ''}`, { orgContext });
     text = r.output; source = 'ai'; model = r.model; phi = r.phi;
   } else {
-    if (!body) throw bad('Write the policy text, or choose "Generate with AI".');
-    const scrub = scrubPHI(body);
-    if (scrub.redactions) throw bad(`Policy text appears to contain patient identifiers (${scrub.findings.join(', ')}). Remove them before saving.`);
+    if (!htmlToText(body || '')) throw bad('Write the policy text, or choose "Generate with AI".');
+    rejectPhi(body);
   }
   const count = (await q('SELECT count(*)::int AS n FROM policies WHERE org_id = $1', [req.user.org_id])).rows[0].n;
   const policy = (await q(
@@ -225,9 +232,8 @@ router.post('/policies/:id/versions', requireRole(...EDITORS), wrap(async (req, 
   const p = (await q('SELECT * FROM policies WHERE id = $1 AND org_id = $2', [req.params.id, req.user.org_id])).rows[0];
   if (!p) throw bad('Policy not found.', 404);
   const body = req.body?.body;
-  if (!body) throw bad('Policy text is required.');
-  const scrub = scrubPHI(body);
-  if (scrub.redactions) throw bad(`Policy text appears to contain patient identifiers (${scrub.findings.join(', ')}). Remove them before saving.`);
+  if (!htmlToText(body || '')) throw bad('Policy text is required.');
+  rejectPhi(body);
   const version = await addVersion(p.id, body, 'manual', null, req.user.id);
   await audit(req, 'policy.revised', 'policy', p.id, { version });
   res.json({ version });
@@ -257,7 +263,7 @@ router.post('/policies/:id/review', requireRole(...REVIEWERS), wrap(async (req, 
     if (storageProvider()) {
       try {
         archivedTo = await archiveDocument(`org-${p.org_id}/policies/${p.policy_number || p.id}/v${p.current_version}.md`,
-          `# ${p.title}\n\nPolicy ${p.policy_number} | Version ${p.current_version} | Approved by ${req.user.full_name}${req.user.credentials ? `, ${req.user.credentials}` : ''} on ${new Date().toISOString().slice(0, 10)}\n\n${body}`);
+          `# ${p.title}\n\nPolicy ${p.policy_number} | Version ${p.current_version} | Approved by ${req.user.full_name}${req.user.credentials ? `, ${req.user.credentials}` : ''} on ${new Date().toISOString().slice(0, 10)}\n\n${htmlToText(body)}`);
       } catch (e) { console.error('Archive failed:', e.message); }
     }
   } else {

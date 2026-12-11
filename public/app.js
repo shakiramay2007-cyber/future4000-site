@@ -1,6 +1,382 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Same tags as src/html.js. Stored policy text can be HTML; the screen shows the formatted result.
+const POLICY_TAGS = new Set(['p', 'br', 'div', 'h1', 'h2', 'h3', 'ul', 'ol', 'li', 'strong', 'em', 'b', 'i', 'u', 'a', 'blockquote', 'span']);
+const FONT_SIZES = ['8', '9', '10', '11', '12', '14', '16', '18', '20', '24', '28', '32'];
+const FONT_SIZE_RE = /font-size\s*:\s*(8|9|10|11|12|14|16|18|20|24|28|32)px/i;
+const ALIGNS = ['left', 'center', 'right', 'justify'];
+const ALIGN_TAGS = ['p', 'div', 'h1', 'h2', 'h3', 'li', 'blockquote'];
+function alignInStyle(style) {
+  const match = /text-align\s*:\s*(left|center|right|justify)/i.exec(style || '');
+  return match ? match[1].toLowerCase() : '';
+}
+function looksLikeHtml(s) { return /<\/?[a-z][a-z0-9]*\b/i.test(String(s ?? '')); }
+function sanitizePolicyHtml(input) {
+  const src = new DOMParser().parseFromString(String(input ?? ''), 'text/html');
+  const out = document.createElement('div');
+  const appendClean = (from, to) => {
+    [...from.childNodes].forEach((node) => {
+      if (node.nodeType === Node.TEXT_NODE) { to.appendChild(document.createTextNode(node.textContent)); return; }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      let tag = node.tagName.toLowerCase();
+      if (tag === 'span') {
+        const style = (node.getAttribute('style') || '').toLowerCase();
+        const size = FONT_SIZE_RE.exec(style);
+        if (/font-weight\s*:\s*(bold|[6-9]00)/.test(style)) tag = 'strong';
+        else if (/font-style\s*:\s*italic/.test(style)) tag = 'em';
+        else if (/text-decoration\s*:[^;]*underline/.test(style)) tag = 'u';
+        else if (size) {
+          const sized = document.createElement('span');
+          sized.setAttribute('style', `font-size:${size[1]}px`);
+          appendClean(node, sized);
+          to.appendChild(sized);
+          return;
+        } else { appendClean(node, to); return; }
+      }
+      if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'noscript') return;
+      if (!POLICY_TAGS.has(tag)) { appendClean(node, to); return; }
+      const el = document.createElement(tag);
+      if (tag === 'a') {
+        const href = (node.getAttribute('href') || '').trim();
+        if (/^(https?:\/\/|mailto:)/i.test(href) && !/[\s"'<>`]/.test(href)) el.setAttribute('href', href);
+      }
+      if (ALIGN_TAGS.includes(tag)) {
+        const align = alignInStyle(node.getAttribute('style')) || String(node.getAttribute('align') || '').toLowerCase();
+        if (ALIGNS.includes(align) && align !== 'left') el.style.textAlign = align;
+      }
+      appendClean(node, el);
+      to.appendChild(el);
+    });
+  };
+  appendClean(src.body, out);
+  return out.innerHTML.trim();
+}
+function renderRich(el, body) {
+  const value = String(body ?? '');
+  if (looksLikeHtml(value)) { el.classList.add('rich'); el.innerHTML = sanitizePolicyHtml(value); }
+  else { el.classList.remove('rich'); el.textContent = value; }
+}
+function richIcon(paths) {
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+function richButtons() {
+  const items = [
+    ['bold', 'Bold', '<path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/>'],
+    ['italic', 'Italic', '<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>'],
+    ['h2', 'Heading', '<path d="M4 12h8"/><path d="M4 18V6"/><path d="M12 18V6"/><path d="M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1"/>'],
+    ['ul', 'List', '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>'],
+    ['ol', 'Numbered', '<line x1="10" x2="21" y1="6" y2="6"/><line x1="10" x2="21" y1="12" y2="12"/><line x1="10" x2="21" y1="18" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>']
+  ];
+  const alignIcons = {
+    left: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="15" x2="3" y1="12" y2="12"/><line x1="17" x2="3" y1="18" y2="18"/>',
+    center: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="17" x2="7" y1="12" y2="12"/><line x1="19" x2="5" y1="18" y2="18"/>',
+    right: '<line x1="21" x2="3" y1="6" y2="6"/><line x1="21" x2="9" y1="12" y2="12"/><line x1="21" x2="7" y1="18" y2="18"/>',
+    justify: '<line x1="3" x2="21" y1="6" y2="6"/><line x1="3" x2="21" y1="12" y2="12"/><line x1="3" x2="21" y1="18" y2="18"/>'
+  };
+  const alignNames = { left: 'Align left', center: 'Align center', right: 'Align right', justify: 'Justify' };
+  const chevron = '<svg class="chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const alignMenu = `<div class="align-menu" data-align><button type="button" data-align-current title="Text alignment" aria-label="Text alignment" aria-haspopup="listbox" aria-expanded="false"><span data-align-icon>${richIcon(alignIcons.left)}</span>${chevron}</button><div class="align-options" role="listbox" hidden>${ALIGNS.map((align) => `<button type="button" role="option" data-align-value="${align}" title="${alignNames[align]}" aria-label="${alignNames[align]}">${richIcon(alignIcons[align])}</button>`).join('')}</div></div>`;
+  const sizeSelect = `<select data-size title="Text size" aria-label="Text size">${FONT_SIZES.map((px) => `<option value="${px}"${px === '16' ? ' selected' : ''}>${px}</option>`).join('')}</select>`;
+  return items.map(([cmd, label, paths]) => `<button type="button" data-cmd="${cmd}" title="${label}" aria-label="${label}">${richIcon(paths)}</button>`).join('') + alignMenu + sizeSelect;
+}
+function selectionIn(area) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !area.contains(sel.anchorNode)) return null;
+  return sel.getRangeAt(0);
+}
+function insertHtmlAtSelection(area, html) {
+  area.focus();
+  const range = selectionIn(area);
+  if (!range) { area.insertAdjacentHTML('beforeend', html); return; }
+  range.deleteContents();
+  const fragment = range.createContextualFragment(html);
+  const last = fragment.lastChild;
+  range.insertNode(fragment);
+  if (!last) return;
+  const after = document.createRange();
+  after.setStartAfter(last);
+  after.collapse(true);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(after);
+}
+function closestTag(node, tags, root) {
+  let current = node && node.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  while (current && current !== root) {
+    if (tags.includes(current.tagName.toLowerCase())) return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+function wrapSelection(range, tag) {
+  const el = document.createElement(tag);
+  el.appendChild(range.collapsed ? document.createTextNode('\u200b') : range.extractContents());
+  range.insertNode(el);
+  const sel = window.getSelection();
+  const next = document.createRange();
+  next.selectNodeContents(el);
+  next.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(next);
+}
+function unwrap(el) {
+  const parent = el.parentNode;
+  while (el.firstChild) parent.insertBefore(el.firstChild, el);
+  parent.removeChild(el);
+}
+function replaceBlock(block, tag) {
+  const next = document.createElement(tag);
+  if (block.style.textAlign) next.style.textAlign = block.style.textAlign;
+  while (block.firstChild) next.appendChild(block.firstChild);
+  block.replaceWith(next);
+}
+function nodeInRange(range, area) {
+  const node = range.startContainer;
+  if (node !== area) return node;
+  return node.childNodes[Math.min(range.startOffset, node.childNodes.length - 1)] || node;
+}
+function applyRichCommand(area, cmd) {
+  area.focus();
+  const range = selectionIn(area);
+  if (!range) return;
+  const here = nodeInRange(range, area);
+  if (cmd === 'bold' || cmd === 'italic') {
+    const tag = cmd === 'bold' ? 'strong' : 'em';
+    const existing = closestTag(here, cmd === 'bold' ? ['strong', 'b'] : ['em', 'i'], area);
+    if (existing) unwrap(existing);
+    else wrapSelection(range, tag);
+    return;
+  }
+  if (cmd === 'h2') {
+    const block = closestTag(here, ['p', 'div', 'h1', 'h2', 'h3', 'blockquote'], area);
+    if (!block) wrapSelection(range, 'h2');
+    else if (block.tagName.toLowerCase() === 'h2') replaceBlock(block, 'p');
+    else replaceBlock(block, 'h2');
+    return;
+  }
+  if (cmd === 'ul' || cmd === 'ol') {
+    const li = closestTag(here, ['li'], area);
+    const list = li && li.parentElement;
+    if (list && list.tagName.toLowerCase() === cmd) {
+      const p = document.createElement('p');
+      if (li.style.textAlign) p.style.textAlign = li.style.textAlign;
+      while (li.firstChild) p.appendChild(li.firstChild);
+      if (list.children.length === 1) list.replaceWith(p);
+      else li.replaceWith(p);
+      return;
+    }
+    if (list && (list.tagName === 'UL' || list.tagName === 'OL')) { replaceBlock(list, cmd); return; }
+    const item = document.createElement('li');
+    const block = closestTag(here, ['p', 'div', 'h1', 'h2', 'h3', 'blockquote'], area);
+    const created = document.createElement(cmd);
+    if (block) {
+      if (block.style.textAlign) item.style.textAlign = block.style.textAlign;
+      while (block.firstChild) item.appendChild(block.firstChild);
+      created.appendChild(item);
+      block.replaceWith(created);
+    } else {
+      item.appendChild(range.extractContents());
+      if (!item.textContent) item.appendChild(document.createTextNode('\u200b'));
+      created.appendChild(item);
+      range.insertNode(created);
+    }
+  }
+}
+function sizedSpan(node, area) {
+  const span = closestTag(node, ['span'], area);
+  return span && FONT_SIZE_RE.test(span.getAttribute('style') || '') ? span : null;
+}
+function currentFontSize(area) {
+  const range = selectionIn(area);
+  const node = range ? nodeInRange(range, area) : area;
+  const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement || area;
+  const px = Math.round(parseFloat(getComputedStyle(el).fontSize)) || 16;
+  if (FONT_SIZES.includes(String(px))) return String(px);
+  return FONT_SIZES.reduce((best, size) => Math.abs(Number(size) - px) < Math.abs(Number(best) - px) ? size : best, '16');
+}
+function blockAlign(block) {
+  const raw = (block?.style.textAlign || (block ? getComputedStyle(block).textAlign : '') || '').toLowerCase();
+  if (raw === 'center' || raw === 'right' || raw === 'justify') return raw;
+  if (raw === 'end') return 'right';
+  return 'left';
+}
+function blocksForAlign(area, range) {
+  const here = nodeInRange(range, area);
+  const one = closestTag(here, ALIGN_TAGS, area);
+  if (range.collapsed) return one ? [one] : [];
+  const hits = [...area.querySelectorAll(ALIGN_TAGS.join(','))].filter((el) => {
+    try { return range.intersectsNode(el); } catch { return false; }
+  });
+  const inner = hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+  return inner.length ? inner : (one ? [one] : []);
+}
+function applyAlign(area, align, range) {
+  if (!ALIGNS.includes(align) || !range || !area.contains(range.startContainer)) return false;
+  const blocks = blocksForAlign(area, range);
+  if (!blocks.length) {
+    const el = document.createElement('div');
+    if (align !== 'left') el.style.textAlign = align;
+    el.appendChild(range.collapsed ? document.createTextNode('\u200b') : range.extractContents());
+    if (!el.textContent) el.textContent = '\u200b';
+    range.insertNode(el);
+    return true;
+  }
+  blocks.forEach((block) => {
+    if (align === 'left') block.style.removeProperty('text-align');
+    else block.style.textAlign = align;
+  });
+  return true;
+}
+function formatAt(area) {
+  const range = selectionIn(area);
+  if (!range) return null;
+  const here = nodeInRange(range, area);
+  const align = blockAlign(closestTag(here, ALIGN_TAGS, area));
+  return {
+    bold: !!closestTag(here, ['strong', 'b'], area),
+    italic: !!closestTag(here, ['em', 'i'], area),
+    h2: !!closestTag(here, ['h1', 'h2', 'h3'], area),
+    ul: !!closestTag(here, ['ul'], area),
+    ol: !!closestTag(here, ['ol'], area),
+    align,
+    size: currentFontSize(area)
+  };
+}
+function clearNestedSizes(root) {
+  [...root.querySelectorAll('span')].filter((span) => FONT_SIZE_RE.test(span.getAttribute('style') || '')).forEach(unwrap);
+}
+function selectInside(el) {
+  const sel = window.getSelection();
+  const next = document.createRange();
+  next.selectNodeContents(el);
+  sel.removeAllRanges();
+  sel.addRange(next);
+}
+function applyFontSize(area, px, range) {
+  px = String(px);
+  if (!FONT_SIZES.includes(px) || !range || !area.contains(range.startContainer)) return false;
+  if (range.collapsed) {
+    const here = nodeInRange(range, area);
+    const existing = sizedSpan(here, area);
+    if (existing) { existing.style.fontSize = `${px}px`; selectInside(existing); return true; }
+    const block = closestTag(here, ['p', 'div', 'li', 'h1', 'h2', 'h3', 'blockquote'], area);
+    const wrap = document.createElement('span');
+    wrap.style.fontSize = `${px}px`;
+    if (block) {
+      while (block.firstChild) wrap.appendChild(block.firstChild);
+      block.appendChild(wrap);
+    } else {
+      wrap.textContent = '\u200b';
+      range.insertNode(wrap);
+    }
+    selectInside(wrap);
+    return true;
+  }
+  const span = document.createElement('span');
+  span.style.fontSize = `${px}px`;
+  span.appendChild(range.extractContents());
+  clearNestedSizes(span);
+  if (!span.textContent) span.textContent = '\u200b';
+  range.insertNode(span);
+  selectInside(span);
+  return true;
+}
+function bindRichArea(area) {
+  area.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    e.preventDefault();
+    const html = cd.getData('text/html');
+    const text = cd.getData('text/plain');
+    const clean = html ? sanitizePolicyHtml(html) : esc(text).replace(/\r?\n/g, '<br>');
+    insertHtmlAtSelection(area, clean);
+  });
+}
+function bindRichBar(bar, area) {
+  let saved = null;
+  let picking = false;
+  const remember = () => {
+    const range = selectionIn(area);
+    if (range) saved = range.cloneRange();
+  };
+  document.addEventListener('mousedown', (e) => { if (bar.contains(e.target)) remember(); }, true);
+  const size = bar.querySelector('[data-size]');
+  const align = bar.querySelector('[data-align]');
+  const showFormat = () => {
+    if (picking) return;
+    const state = formatAt(area);
+    bar.querySelectorAll('[data-cmd]').forEach((btn) => {
+      const on = !!state && state[btn.dataset.cmd];
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    if (!state) return;
+    remember();
+    if (size) size.value = state.size;
+    if (align) {
+      const icon = align.querySelector(`[data-align-value="${state.align}"] svg`);
+      const slot = align.querySelector('[data-align-icon]');
+      if (icon && slot) slot.replaceChildren(icon.cloneNode(true));
+      align.querySelectorAll('[data-align-value]').forEach((btn) => {
+        const on = btn.dataset.alignValue === state.align;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+  };
+  bar.querySelectorAll('[data-cmd]').forEach((btn) => {
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('click', () => { applyRichCommand(area, btn.dataset.cmd); showFormat(); });
+  });
+  area.addEventListener('mouseup', showFormat);
+  area.addEventListener('keyup', showFormat);
+  document.addEventListener('selectionchange', showFormat);
+  const bindMenu = (menu, apply) => {
+    if (!menu) return;
+    menu.addEventListener('mousedown', () => { picking = true; remember(); }, true);
+    menu.addEventListener('change', () => {
+      const chosen = menu.value;
+      const range = saved ? saved.cloneRange() : selectionIn(area);
+      apply(chosen, range);
+      menu.value = chosen;
+      picking = false;
+      showFormat();
+    });
+    menu.addEventListener('blur', () => { picking = false; });
+  };
+  bindMenu(size, (chosen, range) => applyFontSize(area, chosen, range));
+  if (!align) return;
+  const current = align.querySelector('[data-align-current]');
+  const options = align.querySelector('.align-options');
+  const closeAlign = () => {
+    if (!options || options.hidden) return;
+    options.hidden = true;
+    current.setAttribute('aria-expanded', 'false');
+    picking = false;
+  };
+  current.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    remember();
+    const open = options.hidden;
+    options.hidden = !open;
+    current.setAttribute('aria-expanded', open ? 'true' : 'false');
+    picking = open;
+  });
+  align.querySelectorAll('[data-align-value]').forEach((btn) => {
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('click', () => {
+      const chosen = btn.dataset.alignValue;
+      const range = saved ? saved.cloneRange() : selectionIn(area);
+      applyAlign(area, chosen, range);
+      options.hidden = true;
+      current.setAttribute('aria-expanded', 'false');
+      picking = false;
+      showFormat();
+    });
+  });
+  document.addEventListener('mousedown', (e) => { if (!align.contains(e.target)) closeAlign(); }, true);
+}
 const money = (cents) => `$${(cents / 100).toLocaleString()}`;
 const when = (d) => (d ? new Date(d).toLocaleString() : 'never');
 const label = (s) => String(s || '').replace(/_/g, ' ');
@@ -178,11 +554,15 @@ async function loadPolicies() {
   if (pipeline) pipeline.innerHTML = Object.entries(counts).map(([k, v]) => `<div class="bar-row"><span>${esc(label(k))}</span><div class="bar st-bar-${k}"><i style="width:${(v / max) * 100}%"></i></div><b>${v}</b></div>`).join('');
 }
 
+$('#new-policy-editor .wysiwyg-bar').innerHTML = richButtons();
+bindRichBar($('#new-policy-editor'), $('#policy-instructions'));
+bindRichArea($('#policy-instructions'));
 $('#new-policy-btn').addEventListener('click', () => $('#new-policy').classList.toggle('hidden'));
 $('#new-policy').addEventListener('submit', async (e) => {
   e.preventDefault();
   const generate = e.submitter?.dataset.generate === '1';
   const data = Object.fromEntries(new FormData(e.target));
+  data.body = $('#policy-instructions').innerHTML;
   data.generate = generate;
   data.regulation_ids = $$('#new-policy-regs input:checked').map((i) => +i.value);
   const msg = $('#new-policy-msg');
@@ -192,6 +572,7 @@ $('#new-policy').addEventListener('submit', async (e) => {
     const r = await api('/api/policies', { method: 'POST', body: data });
     show(msg, `Saved as draft version ${r.version}.${r.phi?.redactions ? ` ${r.phi.redactions} identifier(s) were masked.` : ''}`, 'ok');
     e.target.reset();
+    $('#policy-instructions').innerHTML = '';
     await loadPolicies();
     openPolicy(r.id);
   } catch (err) { show(msg, err.message, 'bad'); }
@@ -216,9 +597,11 @@ async function openPolicy(id) {
     </div>
     <textarea id="review-comments" class="hidden" rows="3" placeholder="Reviewer comments"></textarea>
     <div id="policy-msg" class="notice hidden"></div>
-    <pre class="output" id="policy-body">${esc(v?.body || '')}</pre>
+    <div id="policy-tools" class="wysiwyg-bar hidden">${richButtons()}</div>
+    <div class="output policy-rich" id="policy-body"></div>
     ${p.reviews.length ? `<h3>Review history</h3>${p.reviews.map((r) => `<p class="small"><b>${esc(label(r.decision))}</b> v${r.version} by ${esc(r.reviewer)}${r.credentials ? `, ${esc(r.credentials)}` : ''} on ${when(r.created_at)}${r.comments ? `: ${esc(r.comments)}` : ''}</p>`).join('')}` : ''}
     <h3>Versions</h3>${p.versions.map((x) => `<p class="small">v${x.version} · ${esc(x.source)} · ${esc(x.author || '')} · ${when(x.created_at)}</p>`).join('')}`;
+  renderRich($('#policy-body', el), v?.body || '');
   const msg = $('#policy-msg', el);
   $$('[data-act]', el).forEach((b) => b.addEventListener('click', async () => {
     try {
@@ -234,9 +617,16 @@ async function openPolicy(id) {
       if (act === 'edit') {
         const body = $('#policy-body', el);
         if (body.isContentEditable) {
-          await api(`/api/policies/${id}/versions`, { method: 'POST', body: { body: body.innerText } });
+          await api(`/api/policies/${id}/versions`, { method: 'POST', body: { body: body.innerHTML } });
         } else {
-          body.contentEditable = 'true'; body.focus(); b.textContent = 'Save new version'; return;
+          if (!body.classList.contains('rich')) body.innerHTML = esc(body.textContent).replace(/\n/g, '<br>');
+          body.contentEditable = 'true';
+          $('#policy-tools', el).classList.remove('hidden');
+          bindRichBar($('#policy-tools', el), body);
+          bindRichArea(body);
+          body.focus();
+          b.textContent = 'Save new version';
+          return;
         }
       }
       await loadPolicies(); openPolicy(id);
@@ -335,12 +725,13 @@ async function openCourse(id) {
     <h3>Learning objectives</h3><ul>${c.objectives.map((o) => `<li>${esc(o)}</li>`).join('')}</ul>
     <h3>Key points</h3><ul>${c.key_points.map((o) => `<li>${esc(o)}</li>`).join('')}</ul>
     ${c.scenario ? `<h3>Clinical scenario</h3><p>${esc(c.scenario.situation)}</p>` : ''}
-    <details><summary>Read the full policy</summary><pre class="output">${esc(c.reading || '')}</pre></details>
+    <details><summary>Read the full policy</summary><div class="output policy-rich" id="course-reading"></div></details>
     <form id="quiz">${c.questions.length ? c.questions.map((q, i) => `
       <fieldset class="q"><legend>${i + 1}. ${esc(q.question)}</legend>${q.options.map((o, j) => `
         <label class="check opt"><input type="radio" name="q${i}" value="${j}" required> ${esc(o)}</label>`).join('')}<div class="fb small"></div></fieldset>`).join('')
       : '<label class="check"><input type="checkbox" id="attest" required> I have read and understand this policy.</label>'}
       <button class="primary">Submit</button><div id="quiz-msg" class="notice hidden"></div></form>`;
+  renderRich($('#course-reading', el), c.reading || '');
   $('#quiz', el).addEventListener('submit', async (e) => {
     e.preventDefault();
     const answers = c.questions.map((_, i) => +new FormData(e.target).get(`q${i}`));
