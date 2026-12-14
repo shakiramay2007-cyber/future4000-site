@@ -98,27 +98,29 @@
 
       <!-- Policies -->
       <section id="policies" class="view">
-        <div class="row-between"><h1>Policies</h1><button class="primary editor-only" id="new-policy-btn">New policy</button></div>
-        <form id="new-policy" class="panel hidden">
-          <h2>New policy</h2>
-          <label>Title <input name="title" required placeholder="Hand Hygiene" /></label>
-          <label>Domain <input name="domain" placeholder="Infection Control" /></label>
-          <label for="policy-instructions">Instructions or full text</label>
-          <div class="wysiwyg" id="new-policy-editor">
-            <div class="wysiwyg-bar"></div>
-            <div id="policy-instructions" class="wysiwyg-area" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="For AI: describe special requirements. For manual: paste the full policy."></div>
-          </div>
-          <label>Linked requirements</label>
-          <div id="new-policy-regs" class="checks"></div>
-          <div class="btn-row">
-            <button class="primary" type="submit" data-generate="1">Generate with AI</button>
-            <button class="secondary" type="submit" data-generate="0">Save as written</button>
-          </div>
-          <div id="new-policy-msg" class="notice hidden"></div>
-        </form>
+        <div class="row-between"><h1>Policies</h1><button class="primary editor-only" id="new-policy-btn" type="button" aria-expanded="false">New policy</button></div>
         <div class="policy-layout">
           <div id="policy-list" class="policy-list"></div>
-          <div id="policy-detail" class="panel hidden"></div>
+          <div id="policy-pane" class="policy-pane">
+            <form id="new-policy" class="panel hidden">
+              <h2>New policy</h2>
+              <label>Title <input name="title" required placeholder="Hand Hygiene" /></label>
+              <label>Domain <input name="domain" placeholder="Infection Control" /></label>
+              <label for="policy-instructions">Instructions or full text</label>
+              <div class="wysiwyg" id="new-policy-editor">
+                <div class="wysiwyg-bar"></div>
+                <div id="policy-instructions" class="wysiwyg-area" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="For AI: describe special requirements. For manual: paste the full policy."></div>
+              </div>
+              <label>Linked requirements</label>
+              <div id="new-policy-regs" class="checks"></div>
+              <div class="btn-row">
+                <button class="primary" type="submit" data-generate="1">Generate with AI</button>
+                <button class="secondary" type="submit" data-generate="0">Save as written</button>
+              </div>
+              <div id="new-policy-msg" class="notice hidden"></div>
+            </form>
+            <div id="policy-detail" class="panel hidden"></div>
+          </div>
         </div>
       </section>
 

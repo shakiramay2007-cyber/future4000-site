@@ -12,12 +12,37 @@ function alignInStyle(style) {
   return match ? match[1].toLowerCase() : '';
 }
 function looksLikeHtml(s) { return /<\/?[a-z][a-z0-9]*\b/i.test(String(s ?? '')); }
+function preservedSpaces(run) { return '\u00A0'.repeat(run.length); }
+function appendPreservedText(text, to) {
+  const normalized = String(text).replace(/\u00a0/g, ' ').replace(/\t/g, '    ').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  normalized.split('\n').forEach((line, i) => {
+    if (i > 0) to.appendChild(document.createElement('br'));
+    if (!line) return;
+    to.appendChild(document.createTextNode(line.replace(/^ +| +$| {2,}/g, preservedSpaces)));
+  });
+}
+function isSourceGap(node) {
+  const text = node.textContent || '';
+  if (text.replace(/[\s\u00a0]/g, '')) return false;
+  const tag = (node.parentNode?.tagName || '').toLowerCase();
+  if (!['body', 'div', 'ul', 'ol', 'html', 'blockquote'].includes(tag)) return false;
+  return [...node.parentNode.childNodes].some((n) => n.nodeType === Node.ELEMENT_NODE);
+}
+function plainTextToHtml(text) {
+  return String(text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').map((line, i) => {
+    const piece = line ? esc(line.replace(/\t/g, '    ')).replace(/^ +| +$| {2,}/g, (run) => '&nbsp;'.repeat(run.length)) : '';
+    return i ? `<br>${piece}` : piece;
+  }).join('');
+}
 function sanitizePolicyHtml(input) {
   const src = new DOMParser().parseFromString(String(input ?? ''), 'text/html');
   const out = document.createElement('div');
   const appendClean = (from, to) => {
     [...from.childNodes].forEach((node) => {
-      if (node.nodeType === Node.TEXT_NODE) { to.appendChild(document.createTextNode(node.textContent)); return; }
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!isSourceGap(node)) appendPreservedText(node.textContent, to);
+        return;
+      }
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       let tag = node.tagName.toLowerCase();
       if (tag === 'span') {
@@ -46,6 +71,8 @@ function sanitizePolicyHtml(input) {
         if (ALIGNS.includes(align) && align !== 'left') el.style.textAlign = align;
       }
       appendClean(node, el);
+      if (tag === 'div' && !el.textContent && !el.querySelector('br')) return;
+      if (['p', 'h1', 'h2', 'h3', 'li', 'blockquote'].includes(tag) && !el.textContent && !el.querySelector('br')) el.appendChild(document.createElement('br'));
       to.appendChild(el);
     });
   };
@@ -289,8 +316,9 @@ function bindRichArea(area) {
     e.preventDefault();
     const html = cd.getData('text/html');
     const text = cd.getData('text/plain');
-    const clean = html ? sanitizePolicyHtml(html) : esc(text).replace(/\r?\n/g, '<br>');
-    insertHtmlAtSelection(area, clean);
+    const fromHtml = html ? sanitizePolicyHtml(html) : '';
+    const clean = fromHtml || (text ? plainTextToHtml(text) : '');
+    if (clean) insertHtmlAtSelection(area, clean);
   });
 }
 function bindRichBar(bar, area) {
@@ -525,6 +553,44 @@ $('#scan-run').addEventListener('click', async (e) => {
 
 // ---------- Policies ----------
 let POLICIES = [];
+let selectedPolicyId = null;
+
+function markSelectedPolicy() {
+  $$('#policy-list .policy-item').forEach((b) => {
+    const on = selectedPolicyId != null && String(b.dataset.id) === String(selectedPolicyId);
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  });
+}
+
+function closePolicy() {
+  selectedPolicyId = null;
+  markSelectedPolicy();
+  const el = $('#policy-detail');
+  if (!el) return;
+  el.classList.add('hidden');
+  el.innerHTML = '';
+}
+
+function hideNewPolicy() {
+  const form = $('#new-policy');
+  if (form) form.classList.add('hidden');
+  const btn = $('#new-policy-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function revealSelectedPolicy() {
+  const list = $('#policy-list');
+  if (!list || selectedPolicyId == null) return;
+  const btn = [...list.querySelectorAll('.policy-item')].find((b) => String(b.dataset.id) === String(selectedPolicyId));
+  if (!btn || btn.classList.contains('hidden')) return;
+  const listRect = list.getBoundingClientRect();
+  const btnRect = btn.getBoundingClientRect();
+  if (btnRect.top < listRect.top) list.scrollTop += btnRect.top - listRect.top;
+  else if (btnRect.bottom > listRect.bottom) list.scrollTop += btnRect.bottom - listRect.bottom;
+}
+
 function showPolicyError(e) {
   const list = $('#policy-list');
   if (list) list.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
@@ -541,7 +607,16 @@ async function loadPolicies() {
       <span class="tag st-${p.status}">${esc(label(p.status))}</span>
       ${p.status === 'approved' ? `<span class="small muted">${p.acknowledgments}/${p.staff_count} staff signed</span>` : ''}
     </button>`).join('') : '<p class="muted">No policies yet.</p>';
-    $$('#policy-list .policy-item').forEach((b) => b.addEventListener('click', () => openPolicy(b.dataset.id)));
+    $$('#policy-list .policy-item').forEach((b) => b.addEventListener('click', () => {
+      const detail = $('#policy-detail');
+      if (String(selectedPolicyId) === String(b.dataset.id) && detail && !detail.classList.contains('hidden')) {
+        closePolicy();
+        return;
+      }
+      openPolicy(b.dataset.id);
+    }));
+    markSelectedPolicy();
+    revealSelectedPolicy();
   }
   const counts = { draft: 0, in_review: 0, approved: 0, retired: 0 };
   POLICIES.forEach((p) => counts[p.status]++);
@@ -557,7 +632,17 @@ async function loadPolicies() {
 $('#new-policy-editor .wysiwyg-bar').innerHTML = richButtons();
 bindRichBar($('#new-policy-editor'), $('#policy-instructions'));
 bindRichArea($('#policy-instructions'));
-$('#new-policy-btn').addEventListener('click', () => $('#new-policy').classList.toggle('hidden'));
+$('#new-policy-btn').addEventListener('click', () => {
+  const form = $('#new-policy');
+  if (form.classList.contains('hidden')) {
+    closePolicy();
+    form.classList.remove('hidden');
+    $('#new-policy-btn').setAttribute('aria-expanded', 'true');
+    const pane = $('#policy-pane');
+    if (pane) pane.scrollTop = 0;
+    form.querySelector('[name="title"]')?.focus();
+  } else hideNewPolicy();
+});
 $('#new-policy').addEventListener('submit', async (e) => {
   e.preventDefault();
   const generate = e.submitter?.dataset.generate === '1';
@@ -580,6 +665,10 @@ $('#new-policy').addEventListener('submit', async (e) => {
 });
 
 async function openPolicy(id) {
+  hideNewPolicy();
+  selectedPolicyId = id;
+  markSelectedPolicy();
+  revealSelectedPolicy();
   const p = await api(`/api/policies/${id}`);
   const v = p.versions[0];
   const el = $('#policy-detail');
@@ -602,6 +691,9 @@ async function openPolicy(id) {
     ${p.reviews.length ? `<h3>Review history</h3>${p.reviews.map((r) => `<p class="small"><b>${esc(label(r.decision))}</b> v${r.version} by ${esc(r.reviewer)}${r.credentials ? `, ${esc(r.credentials)}` : ''} on ${when(r.created_at)}${r.comments ? `: ${esc(r.comments)}` : ''}</p>`).join('')}` : ''}
     <h3>Versions</h3>${p.versions.map((x) => `<p class="small">v${x.version} · ${esc(x.source)} · ${esc(x.author || '')} · ${when(x.created_at)}</p>`).join('')}`;
   renderRich($('#policy-body', el), v?.body || '');
+  el.scrollTop = 0;
+  const pane = $('#policy-pane');
+  if (pane) pane.scrollTop = 0;
   const msg = $('#policy-msg', el);
   $$('[data-act]', el).forEach((b) => b.addEventListener('click', async () => {
     try {

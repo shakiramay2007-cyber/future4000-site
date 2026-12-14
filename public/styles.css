@@ -338,3 +338,55 @@ body { text-rendering: optimizeLegibility; font-feature-settings: "cv11", "ss01"
 .hc-ijbox { display: flex; gap: 18px; flex-wrap: wrap; background: #fef2f2; padding: 8px 12px; border-radius: 8px; }
 .hc-ijbox label { display: inline-flex; gap: 6px; align-items: center; }
 .hc-ijbox.hidden, #hc-form.hidden { display: none; }
+
+/* Policies: list and open policy scroll on their own; the open one stays marked */
+.shell:has(#policies.active) {
+  height: calc(100vh - 56px);
+  min-height: 0;
+  overflow: hidden;
+}
+.shell:has(#policies.active) main {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+#policies.view.active {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#policies.view.active > .row-between { flex: none; }
+#policies .policy-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+#policies .policy-list,
+#policies .policy-pane {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#policies .policy-pane { display: flex; flex-direction: column; }
+#policies .policy-pane > .panel:not(.hidden) { flex: 1; margin-bottom: 0; }
+.policy-item.active,
+.policy-item.active:hover {
+  border-color: var(--teal);
+  background: linear-gradient(135deg, #e7faf7, #eef4ff);
+  color: var(--navy);
+  box-shadow: 0 0 0 2px rgba(15, 181, 166, .35);
+  transform: none;
+}
+@media (max-width: 800px) {
+  .shell:has(#policies.active) { height: auto; overflow: visible; }
+  .shell:has(#policies.active) main { height: auto; overflow: visible; display: block; }
+  #policies.view.active { display: block; height: auto; overflow: visible; }
+  #policies .policy-list,
+  #policies .policy-pane { max-height: 50vh; }
+}
